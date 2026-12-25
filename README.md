@@ -9,8 +9,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/English-Hub1/SGSS-Notepad-Android/releases/latest"><strong>Download Latest APK</strong></a> ·
-  <a href="https://github.com/English-Hub1/SGSS-Notepad-Windows"><strong>SGSS Notepad for Windows</strong></a> ·
+  <a href="https://github.com/Walusimbi-Leon/SGSS-Notepad-Android/releases/latest"><strong>Download Latest APK</strong></a> ·
+  <a href="https://github.com/Walusimbi-Leon/SGSS-Notepad-Windows"><strong>SGSS Notepad for Windows</strong></a> ·
   <a href="https://donate-to-sgss.pages.dev/"><strong>Donate / Support SGSS</strong></a> ·
   <a href="https://discord.gg/sRdgEJmDwp"><strong>Discord Community</strong></a>
 </p>
@@ -59,7 +59,7 @@
 
 ## Download & Installation
 
-1. Visit the [Releases page](https://github.com/English-Hub1/SGSS-Notepad-Android/releases/latest).
+1. Visit the [Releases page](https://github.com/Walusimbi-Leon/SGSS-Notepad-Android/releases/latest).
 2. Download the latest signed **`SGSS-Notepad-Version-*.apk`** file.
 3. Open the APK on your Android device and allow installation from your browser or file manager if prompted.
 
@@ -77,7 +77,7 @@
 ### Build Steps
 
 ```bash
-git clone https://github.com/English-Hub1/SGSS-Notepad-Android.git
+git clone https://github.com/Walusimbi-Leon/SGSS-Notepad-Android.git
 cd SGSS-Notepad-Android
 corepack enable
 SKIP_ONENOTE_CONVERTER_BUILD=1 yarn install --no-immutable
