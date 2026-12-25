@@ -1,0 +1,8 @@
+{
+  "name": "SGSS Notepad",
+  "displayName": "SGSS Notepad",
+  "plugins": [
+    "@react-native-community/datetimepicker",
+    "expo-audio"
+  ]
+}

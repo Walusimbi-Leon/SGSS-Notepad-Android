@@ -1,0 +1,181 @@
+name: Build and Release SGSS Notepad Android APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_date:
+        description: "Optional version date suffix (YYYY.M.D). Leave empty to use UTC today."
+        required: false
+        type: string
+      repo_display_name:
+        description: "Display name used in the APK filename and release title."
+        required: false
+        default: "SGSS-Notepad"
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Install Linux dependencies
+        run: |
+          sudo apt-get update || true
+          sudo apt-get install -y libsecret-1-dev
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet || true
+          sudo rm -rf /usr/share/swift || true
+          sudo rm -rf /opt/ghc || true
+          sudo rm -rf /opt/hostedtoolcache/CodeQL || true
+          sudo rm -rf /usr/local/share/boost || true
+          sudo rm -rf /usr/local/share/powershell || true
+          docker system prune -af || true
+          df -h /
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: zulu
+          java-version: "21"
+
+      - name: Set up Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Enable Corepack and Yarn
+        env:
+          COREPACK_NETWORK_TIMEOUT: "60000"
+        run: |
+          corepack enable
+          for i in 1 2 3; do
+            corepack prepare --activate && break
+            echo "corepack prepare failed (attempt $i), retrying in 15s..."
+            sleep 15
+          done
+
+      - name: Install JS dependencies (with retries)
+        env:
+          SKIP_ONENOTE_CONVERTER_BUILD: "1"
+          ONNXRUNTIME_NODE_INSTALL: "skip"
+        run: |
+          for i in 1 2 3; do
+            yarn install --no-immutable && break
+            if [ "$i" -eq 3 ]; then exit 1; fi
+            echo "yarn install failed (attempt $i/3), retrying in 15s..."
+            sleep 15
+          done
+
+      - name: Determine release version
+        id: meta
+        run: |
+          DATE_STR="${{ inputs.release_date }}"
+          if [ -z "$DATE_STR" ]; then
+            DATE_STR="$(date -u +%Y.%-m.%-d)"
+          fi
+          DISPLAY_NAME="${{ inputs.repo_display_name }}"
+          if [ -z "$DISPLAY_NAME" ]; then
+            DISPLAY_NAME="SGSS-Notepad"
+          fi
+          TAG="Version-${DATE_STR}"
+          APK_NAME="${DISPLAY_NAME}-${TAG}.apk"
+          echo "date_str=${DATE_STR}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "apk_name=${APK_NAME}" >> "$GITHUB_OUTPUT"
+          echo "display_name=${DISPLAY_NAME}" >> "$GITHUB_OUTPUT"
+
+      - name: Prepare signing keystore
+        id: keystore
+        env:
+          SIGNING_KEYSTORE_BASE64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
+          SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
+          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+        run: |
+          KEYSTORE_PATH="$RUNNER_TEMP/release-signing.jks"
+          if [ -n "$SIGNING_KEYSTORE_BASE64" ] && [ -n "$SIGNING_STORE_PASSWORD" ] && [ -n "$SIGNING_KEY_ALIAS" ]; then
+            echo "$SIGNING_KEYSTORE_BASE64" | base64 -d > "$KEYSTORE_PATH"
+            printf "%s" "$SIGNING_STORE_PASSWORD" > "$RUNNER_TEMP/ks_store.pass"
+            printf "%s" "${SIGNING_KEY_PASSWORD:-$SIGNING_STORE_PASSWORD}" > "$RUNNER_TEMP/ks_key.pass"
+            echo "key_alias=${SIGNING_KEY_ALIAS}" >> "$GITHUB_OUTPUT"
+          else
+            GEN_PASS="$(openssl rand -hex 20)"
+            echo "::add-mask::$GEN_PASS"
+            keytool -genkeypair \
+              -keystore "$KEYSTORE_PATH" \
+              -alias sgss-release \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -storepass "$GEN_PASS" \
+              -keypass "$GEN_PASS" \
+              -dname "CN=SGSS Notepad, O=SGSS, C=UG"
+            printf "%s" "$GEN_PASS" > "$RUNNER_TEMP/ks_store.pass"
+            printf "%s" "$GEN_PASS" > "$RUNNER_TEMP/ks_key.pass"
+            echo "key_alias=sgss-release" >> "$GITHUB_OUTPUT"
+          fi
+          chmod 600 "$RUNNER_TEMP/ks_store.pass" "$RUNNER_TEMP/ks_key.pass"
+          echo "keystore_path=${KEYSTORE_PATH}" >> "$GITHUB_OUTPUT"
+
+      - name: Assemble signed Android release APK
+        working-directory: packages/app-mobile/android
+        env:
+          KEYSTORE_PATH: ${{ steps.keystore.outputs.keystore_path }}
+          KEY_ALIAS: ${{ steps.keystore.outputs.key_alias }}
+        run: |
+          chmod +x ./gradlew
+          export ORG_GRADLE_PROJECT_JOPLIN_RELEASE_STORE_FILE="$KEYSTORE_PATH"
+          export ORG_GRADLE_PROJECT_JOPLIN_RELEASE_STORE_PASSWORD="$(cat "$RUNNER_TEMP/ks_store.pass")"
+          export ORG_GRADLE_PROJECT_JOPLIN_RELEASE_KEY_ALIAS="$KEY_ALIAS"
+          export ORG_GRADLE_PROJECT_JOPLIN_RELEASE_KEY_PASSWORD="$(cat "$RUNNER_TEMP/ks_key.pass")"
+          ./gradlew assembleRelease --no-daemon
+
+      - name: Verify alignment, signature, and stage APK
+        env:
+          APK_NAME: ${{ steps.meta.outputs.apk_name }}
+        run: |
+          APK_FILE="packages/app-mobile/android/app/build/outputs/apk/release/app-release.apk"
+          if [ ! -f "$APK_FILE" ]; then
+            APK_FILE="$(find packages/app-mobile/android/app/build/outputs/apk/release -name "*.apk" | head -n 1)"
+          fi
+          if [ -z "$APK_FILE" ] || [ ! -f "$APK_FILE" ]; then
+            echo "ERROR: No release APK found"
+            exit 1
+          fi
+          ZIPALIGN="$(ls -d "$ANDROID_HOME"/build-tools/*/zipalign | sort -V | tail -n 1)"
+          APKSIGNER="$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)"
+          "$ZIPALIGN" -c -P 16 -v 4 "$APK_FILE"
+          "$APKSIGNER" verify --print-certs "$APK_FILE"
+          mkdir -p release-artifacts
+          cp "$APK_FILE" "release-artifacts/${APK_NAME}"
+          ls -lh "release-artifacts/${APK_NAME}"
+
+      - name: Clean up keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release-signing.jks" "$RUNNER_TEMP/ks_store.pass" "$RUNNER_TEMP/ks_key.pass"
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: "${{ steps.meta.outputs.display_name }} ${{ steps.meta.outputs.tag }}"
+          draft: false
+          prerelease: false
+          generate_release_notes: false
+          body: |
+            Release build of **SGSS Notepad for Android** (`org.sgss.notepad`).
+
+            - **APK:** `${{ steps.meta.outputs.apk_name }}`
+            - **Minimum Android:** Android 7.0 (API 24)
+            - **License:** AGPL-3.0-or-later
+
+            Support SGSS: https://donate-to-sgss.pages.dev/
+          files: release-artifacts/${{ steps.meta.outputs.apk_name }}

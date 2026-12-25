@@ -1,0 +1,7 @@
+packages/app-clipper/popup/
+packages/app-cli/tests/support/plugins/
+packages/doc-builder/
+packages/default-plugins/plugin-base-repo/
+packages/default-plugins/plugin-sources/
+Assets/TinyMCE/
+packages/plugins/
